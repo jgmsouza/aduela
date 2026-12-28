@@ -17,7 +17,7 @@
     if (c === 'user_already_exists' || c === 'email_exists') return 'Este e-mail já tem conta. Use Entrar.';
     if (c === 'weak_password') return 'Senha fraca. Use pelo menos 8 caracteres e evite senhas comuns.';
     if (c === 'email_address_invalid' || c === 'validation_failed') return 'Confira o e-mail digitado.';
-    if (c === 'email_not_confirmed') return 'Este e-mail ainda não foi confirmado.';
+    if (c === 'email_not_confirmed') return 'Falta confirmar o cadastro. Abra o e-mail que enviamos e clique no link.';
     if (c === 'same_password') return 'Escolha uma senha diferente da atual.';
     if (c === 'email_address_not_authorized') return 'O envio para este e-mail ainda não está ligado. Fale com quem convidou você.';
     if (/rate_limit/.test(c) || e?.status === 429) return 'Muitas tentativas seguidas. Espere alguns minutos.';
@@ -100,13 +100,18 @@
   const enviar = (form, aviso, acao) => form.addEventListener('submit', async ev => {
     ev.preventDefault();
     const b = form.querySelector('button.p');
-    aviso.textContent = '';
+    aviso.textContent = $('ck').textContent = '';
     if (!sb) { aviso.textContent = FORA; return; }
     b.disabled = true;
     try {
       const { data: d, error } = await acao();
       if (error) throw error;
-      if (!d.session) { aviso.textContent = 'Conta criada. Confirme pelo link enviado ao seu e-mail e depois entre.'; return; }
+      if (!d.session) {
+        if (d.user && d.user.identities && !d.user.identities.length) { aviso.textContent = 'Este e-mail já tem conta. Use Entrar.'; return; }
+        form.reset();
+        $('ck').textContent = 'Quase lá. Abra o e-mail que enviamos e clique no link para confirmar seu cadastro. Confira também o spam.';
+        return;
+      }
       form.reset();
       await rota();
     } catch (e) { aviso.textContent = erro(e); }
@@ -155,8 +160,13 @@
       const { error } = await sb.auth.setSession({ access_token: p.get('access_token'), refresh_token: p.get('refresh_token') || '' });
       if (!error) trocando = true;
       else { trocar('recuperar'); $('er').textContent = 'Este link não vale mais. Peça outro.'; }
+    } else if (sb && p.get('access_token')) {
+      // Volta do link de confirmação do cadastro.
+      trocar('espera');
+      const { error } = await sb.auth.setSession({ access_token: p.get('access_token'), refresh_token: p.get('refresh_token') || '' });
+      if (error) { trocar('entrar'); $('ee').textContent = 'Este link não vale mais. Entre com seu e-mail e senha.'; }
     } else if (p.get('error_code') || p.get('error')) {
-      trocar('recuperar'); $('er').textContent = 'Este link venceu ou já foi usado. Peça outro.';
+      trocar('recuperar'); $('er').textContent = 'Este link venceu ou já foi usado. Peça um novo por aqui.';
     }
     rota();
   }
