@@ -2,5 +2,5 @@
 window.ADUELA = {
   url: 'https://zegluzcdhsfzhppyxbmh.supabase.co',
   chave: 'sb_publishable_jM_VdkUY4yccVcTH5yVSWg_ZdaDB5CT',
-  google: false
+  google: true
 };
