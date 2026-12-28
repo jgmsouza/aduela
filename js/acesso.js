@@ -75,6 +75,23 @@
     }
   }
 
+  // Máscara do telefone: (11) 91234-5678 ou (11) 1234-5678, mantendo o cursor no lugar.
+  const mascara = v => {
+    let d = v.replace(/\D/g, '');
+    if (d.length > 11 && d.startsWith('55')) d = d.slice(2);
+    d = d.slice(0, 11);
+    if (d.length < 3) return d && '(' + d;
+    const n = d.slice(2), corte = n.length > 8 ? 5 : 4;
+    return '(' + d.slice(0, 2) + ') ' + (n.length > corte ? n.slice(0, corte) + '-' + n.slice(corte) : n);
+  };
+  $('c3').addEventListener('input', e => {
+    const c = e.target, antes = c.value.slice(0, c.selectionStart).replace(/\D/g, '').length, fim = c.selectionStart === c.value.length;
+    c.value = mascara(c.value);
+    let p = c.value.length;
+    if (!fim) { p = 0; for (let k = 0; p < c.value.length && k < antes; p++) if (/\d/.test(c.value[p])) k++; }
+    c.setSelectionRange(p, p);
+  });
+
   const enviar = (form, aviso, acao) => form.addEventListener('submit', async ev => {
     ev.preventDefault();
     const b = form.querySelector('button.p');
