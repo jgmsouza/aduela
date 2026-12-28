@@ -1,8 +1,8 @@
 // Conta, liberação e painel. Quem decide o acesso é o banco; aqui só se mostra a resposta.
 {
   const $ = id => document.getElementById(id);
-  const TELAS = ['inicio', 'cadastro', 'entrar', 'recuperar', 'nova', 'espera', 'area', 'painel'];
-  const { url, chave } = window.ADUELA || {};
+  const TELAS = ['inicio', 'cadastro', 'entrar', 'recuperar', 'nova', 'completar', 'espera', 'area', 'painel'];
+  const { url, chave, google } = window.ADUELA || {};
   const sb = url && chave && window.supabase
     ? window.supabase.createClient(url, chave, { auth: { detectSessionInUrl: false } }) : null;
   const FORA = 'O cadastro ainda não está ligado. Tente mais tarde.';
@@ -29,7 +29,7 @@
     if (error) throw error;
     return d[0] || { situacao: 'pendente', admin: false, nome: '' };
   };
-  const destino = a => a.admin ? 'painel' : a.situacao === 'liberado' ? 'area' : 'espera';
+  const destino = a => a.admin ? 'painel' : a.situacao === 'bloqueado' ? 'espera' : a.incompleto ? 'completar' : a.situacao === 'liberado' ? 'area' : 'espera';
   const mostrar = k => {
     const antes = TELAS.find(t => !$(t).hidden);
     TELAS.forEach(t => { $(t).hidden = t !== k; });
@@ -89,13 +89,13 @@
     const n = d.slice(2), corte = n.length > 8 ? 5 : 4;
     return '(' + d.slice(0, 2) + ') ' + (n.length > corte ? n.slice(0, corte) + '-' + n.slice(corte) : n);
   };
-  $('c3').addEventListener('input', e => {
+  [$('c3'), $('k1')].forEach(campo => campo.addEventListener('input', e => {
     const c = e.target, antes = c.value.slice(0, c.selectionStart).replace(/\D/g, '').length, fim = c.selectionStart === c.value.length;
     c.value = mascara(c.value);
     let p = c.value.length;
     if (!fim) { p = 0; for (let k = 0; p < c.value.length && k < antes; p++) if (/\d/.test(c.value[p])) k++; }
     c.setSelectionRange(p, p);
-  });
+  }));
 
   const enviar = (form, aviso, acao) => form.addEventListener('submit', async ev => {
     ev.preventDefault();
@@ -122,6 +122,27 @@
     options: { data: { nome: $('c1').value.trim(), telefone: $('c3').value.trim(), organizacao: $('c4').value.trim() } }
   }));
   enviar($('fe'), $('ee'), () => sb.auth.signInWithPassword({ email: $('e1').value.trim(), password: $('e2').value }));
+
+  // Entrar com Google: a conta também passa pela liberação.
+  document.querySelectorAll('[data-google]').forEach(g => {
+    g.hidden = !(sb && google);
+    g.querySelector('button').addEventListener('click', async ev => {
+      const aviso = $(g.dataset.google), b = ev.currentTarget;
+      b.disabled = true; aviso.textContent = '';
+      const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname, queryParams: { prompt: 'select_account' } } });
+      if (error) { aviso.textContent = erro(error); b.disabled = false; }
+    });
+  });
+  addEventListener('pageshow', () => document.querySelectorAll('[data-google] button').forEach(b => { b.disabled = false; }));
+  $('ft').addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const b = $('ft').querySelector('button.p');
+    $('et2').textContent = ''; b.disabled = true;
+    const { error } = await sb.rpc('completar_cadastro', { telefone: $('k1').value, organizacao: $('k2').value.trim() });
+    b.disabled = false;
+    if (error) { $('et2').textContent = /inválid/.test(error.message) ? 'Confira o telefone e a prefeitura ou empresa.' : erro(error); return; }
+    $('ft').reset(); await rota();
+  });
 
   // Mostrar ou esconder a senha que está sendo digitada.
   document.querySelectorAll('[data-ver]').forEach(b => b.addEventListener('click', () => {
@@ -154,18 +175,21 @@
     location.hash = 'espera';
   });
   async function abrir() {
-    const p = new URLSearchParams(location.hash.slice(1));
+    const p = new URLSearchParams(location.hash.slice(1)), b = new URLSearchParams(location.search);
     if (sb && p.get('type') === 'recovery' && p.get('access_token')) {
       trocar('nova');
       const { error } = await sb.auth.setSession({ access_token: p.get('access_token'), refresh_token: p.get('refresh_token') || '' });
       if (!error) trocando = true;
       else { trocar('recuperar'); $('er').textContent = 'Este link não vale mais. Peça outro.'; }
     } else if (sb && p.get('access_token')) {
-      // Volta do link de confirmação do cadastro.
+      // Volta do link de confirmação do cadastro ou do Google.
       trocar('espera');
       const { error } = await sb.auth.setSession({ access_token: p.get('access_token'), refresh_token: p.get('refresh_token') || '' });
       if (error) { trocar('entrar'); $('ee').textContent = 'Este link não vale mais. Entre com seu e-mail e senha.'; }
-    } else if (p.get('error_code') || p.get('error')) {
+    } else if ((p.get('error') || b.get('error')) && (p.get('error_code') || b.get('error_code')) !== 'otp_expired') {
+      history.replaceState(null, '', location.pathname + '#entrar');
+      $('ee').textContent = 'Não foi possível entrar com o Google. Tente de novo.';
+    } else if (p.get('error_code')) {
       trocar('recuperar'); $('er').textContent = 'Este link venceu ou já foi usado. Peça um novo por aqui.';
     }
     rota();
