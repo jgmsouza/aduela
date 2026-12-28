@@ -1,13 +1,14 @@
 // Conta, liberação e painel. Quem decide o acesso é o banco; aqui só se mostra a resposta.
 {
   const $ = id => document.getElementById(id);
-  const TELAS = ['inicio', 'cadastro', 'entrar', 'espera', 'area', 'painel'];
+  const TELAS = ['inicio', 'cadastro', 'entrar', 'recuperar', 'nova', 'espera', 'area', 'painel'];
   const { url, chave } = window.ADUELA || {};
   const sb = url && chave && window.supabase
     ? window.supabase.createClient(url, chave, { auth: { detectSessionInUrl: false } }) : null;
   const FORA = 'O cadastro ainda não está ligado. Tente mais tarde.';
   const REDE = 'Não foi possível falar com o servidor. Verifique a internet e tente de novo.';
   const data = v => new Date(v).toLocaleDateString('pt-BR');
+  let trocando = false;
   let volta = 0, cadastros = [], filtro = 'todos';
 
   const erro = e => {
@@ -17,6 +18,8 @@
     if (c === 'weak_password') return 'Senha fraca. Use pelo menos 8 caracteres e evite senhas comuns.';
     if (c === 'email_address_invalid' || c === 'validation_failed') return 'Confira o e-mail digitado.';
     if (c === 'email_not_confirmed') return 'Este e-mail ainda não foi confirmado.';
+    if (c === 'same_password') return 'Escolha uma senha diferente da atual.';
+    if (c === 'email_address_not_authorized') return 'O envio para este e-mail ainda não está ligado. Fale com quem convidou você.';
     if (/rate_limit/.test(c) || e?.status === 429) return 'Muitas tentativas seguidas. Espere alguns minutos.';
     if (/Acesso negado/.test(m)) return 'Esta conta não tem acesso ao painel.';
     return REDE;
@@ -59,6 +62,8 @@
       if (h === 'como') $('como').scrollIntoView();
       return;
     }
+    if (quer === 'recuperar') { mostrar('recuperar'); return; }
+    if (quer === 'nova' && trocando) { mostrar('nova'); return; }
     if (!sb) { mostrar(quer === 'cadastro' ? 'cadastro' : 'entrar'); $('ec').textContent = $('ee').textContent = FORA; return; }
     const { data: { session } } = await sb.auth.getSession();
     if (v !== volta) return;
@@ -112,6 +117,49 @@
     options: { data: { nome: $('c1').value.trim(), telefone: $('c3').value.trim(), organizacao: $('c4').value.trim() } }
   }));
   enviar($('fe'), $('ee'), () => sb.auth.signInWithPassword({ email: $('e1').value.trim(), password: $('e2').value }));
+
+  // Mostrar ou esconder a senha que está sendo digitada.
+  document.querySelectorAll('[data-ver]').forEach(b => b.addEventListener('click', () => {
+    const c = $(b.dataset.ver), abrir = c.type === 'password';
+    c.type = abrir ? 'text' : 'password';
+    b.textContent = abrir ? 'Ocultar' : 'Mostrar';
+    b.setAttribute('aria-pressed', abrir);
+  }));
+
+  // Esqueci a senha: pede o link e, na volta dele, grava a senha nova.
+  $('fr').addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const b = $('fr').querySelector('button');
+    $('er').textContent = $('rk').textContent = '';
+    if (!sb) { $('er').textContent = FORA; return; }
+    b.disabled = true;
+    const { error } = await sb.auth.resetPasswordForEmail($('r1').value.trim(), { redirectTo: location.origin + location.pathname });
+    b.disabled = false;
+    if (error) $('er').textContent = erro(error);
+    else $('rk').textContent = 'Se este e-mail tiver conta, o link chega em alguns minutos. Confira também o spam.';
+  });
+  $('fn').addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const b = $('fn').querySelector('button.p');
+    $('en').textContent = ''; b.disabled = true;
+    const { error } = await sb.auth.updateUser({ password: $('n1').value });
+    b.disabled = false;
+    if (error) { $('en').textContent = erro(error); return; }
+    trocando = false; $('fn').reset();
+    location.hash = 'espera';
+  });
+  async function abrir() {
+    const p = new URLSearchParams(location.hash.slice(1));
+    if (sb && p.get('type') === 'recovery' && p.get('access_token')) {
+      trocar('nova');
+      const { error } = await sb.auth.setSession({ access_token: p.get('access_token'), refresh_token: p.get('refresh_token') || '' });
+      if (!error) trocando = true;
+      else { trocar('recuperar'); $('er').textContent = 'Este link não vale mais. Peça outro.'; }
+    } else if (p.get('error_code') || p.get('error')) {
+      trocar('recuperar'); $('er').textContent = 'Este link venceu ou já foi usado. Peça outro.';
+    }
+    rota();
+  }
 
   document.querySelectorAll('[data-sair]').forEach(b => b.addEventListener('click', async () => {
     if (sb) await sb.auth.signOut({ scope: 'local' });
@@ -188,5 +236,5 @@
   setInterval(conferir, 60000);
   document.addEventListener('visibilitychange', conferir);
   addEventListener('hashchange', rota);
-  rota();
+  abrir();
 }
