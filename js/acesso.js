@@ -1,0 +1,175 @@
+// Conta, liberação e painel. Quem decide o acesso é o banco; aqui só se mostra a resposta.
+{
+  const $ = id => document.getElementById(id);
+  const TELAS = ['inicio', 'cadastro', 'entrar', 'espera', 'area', 'painel'];
+  const { url, chave } = window.ADUELA || {};
+  const sb = url && chave && window.supabase
+    ? window.supabase.createClient(url, chave, { auth: { detectSessionInUrl: false } }) : null;
+  const FORA = 'O cadastro ainda não está ligado. Tente mais tarde.';
+  const REDE = 'Não foi possível falar com o servidor. Verifique a internet e tente de novo.';
+  const data = v => new Date(v).toLocaleDateString('pt-BR');
+  let volta = 0, cadastros = [], filtro = 'todos';
+
+  const erro = e => {
+    const c = e?.code || '', m = e?.message || '';
+    if (c === 'invalid_credentials') return 'E-mail ou senha incorretos.';
+    if (c === 'user_already_exists' || c === 'email_exists') return 'Este e-mail já tem conta. Use Entrar.';
+    if (c === 'weak_password') return 'Senha fraca. Use pelo menos 8 caracteres e evite senhas comuns.';
+    if (c === 'email_address_invalid' || c === 'validation_failed') return 'Confira o e-mail digitado.';
+    if (c === 'email_not_confirmed') return 'Este e-mail ainda não foi confirmado.';
+    if (/rate_limit/.test(c) || e?.status === 429) return 'Muitas tentativas seguidas. Espere alguns minutos.';
+    if (/Acesso negado/.test(m)) return 'Esta conta não tem acesso ao painel.';
+    return REDE;
+  };
+  const acesso = async () => {
+    const { data: d, error } = await sb.rpc('meu_acesso');
+    if (error) throw error;
+    return d[0] || { situacao: 'pendente', admin: false, nome: '' };
+  };
+  const destino = a => a.admin ? 'painel' : a.situacao === 'liberado' ? 'area' : 'espera';
+  const mostrar = k => {
+    const antes = TELAS.find(t => !$(t).hidden);
+    TELAS.forEach(t => { $(t).hidden = t !== k; });
+    if (antes !== k) scrollTo({ top: 0, behavior: 'instant' });
+  };
+  const trocar = k => { if (location.hash !== '#' + k) history.replaceState(null, '', '#' + k); };
+
+  const AVISO = {
+    pendente: ['Cadastro recebido', 'Falta só a liberação', 'Seu cadastro está em análise. Depois da liberação, entre com o mesmo e-mail e senha.'],
+    vencido: ['Seu prazo terminou', 'Peça a renovação', 'O período de acesso acabou. Fale com quem convidou você para liberar de novo.'],
+    bloqueado: ['Acesso bloqueado', 'Esta conta está sem acesso', 'Se achar que é engano, fale com quem convidou você.']
+  };
+  const preencher = (k, a) => {
+    if (k === 'espera') {
+      const t = AVISO[a.situacao] || AVISO.pendente;
+      $('wt').textContent = t[0]; $('wh').textContent = t[1]; $('wp').textContent = t[2];
+    }
+    if (k === 'area') {
+      const n = a.nome.trim().split(/\s+/)[0];
+      $('ola').textContent = n ? 'Bem-vindo, ' + n : 'Bem-vindo';
+      $('atl').textContent = a.admin ? 'Seu acesso' : 'Seu acesso vale até';
+      $('ate').textContent = a.admin ? 'Administrador' : data(a.valido_ate);
+    }
+  };
+
+  async function rota() {
+    const v = ++volta, h = location.hash.slice(1), quer = TELAS.includes(h) ? h : 'inicio';
+    if (quer === 'inicio') {
+      mostrar('inicio');
+      if (h === 'como') $('como').scrollIntoView();
+      return;
+    }
+    if (!sb) { mostrar(quer === 'cadastro' ? 'cadastro' : 'entrar'); $('ec').textContent = $('ee').textContent = FORA; return; }
+    const { data: { session } } = await sb.auth.getSession();
+    if (v !== volta) return;
+    if (!session) { const k = quer === 'cadastro' ? 'cadastro' : 'entrar'; trocar(k); mostrar(k); return; }
+    try {
+      const a = await acesso();
+      if (v !== volta) return;
+      const k = a.admin && quer === 'area' ? 'area' : destino(a);
+      trocar(k); preencher(k, a); mostrar(k);
+      if (k === 'painel') await carregar();
+    } catch (e) {
+      if (v !== volta) return;
+      mostrar('entrar'); $('ee').textContent = erro(e);
+    }
+  }
+
+  const enviar = (form, aviso, acao) => form.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const b = form.querySelector('button.p');
+    aviso.textContent = '';
+    if (!sb) { aviso.textContent = FORA; return; }
+    b.disabled = true;
+    try {
+      const { data: d, error } = await acao();
+      if (error) throw error;
+      if (!d.session) { aviso.textContent = 'Conta criada. Confirme pelo link enviado ao seu e-mail e depois entre.'; return; }
+      form.reset();
+      await rota();
+    } catch (e) { aviso.textContent = erro(e); }
+    finally { b.disabled = false; }
+  });
+  enviar($('fc'), $('ec'), () => sb.auth.signUp({
+    email: $('c2').value.trim(), password: $('c5').value,
+    options: { data: { nome: $('c1').value.trim(), telefone: $('c3').value.trim(), organizacao: $('c4').value.trim() } }
+  }));
+  enviar($('fe'), $('ee'), () => sb.auth.signInWithPassword({ email: $('e1').value.trim(), password: $('e2').value }));
+
+  document.querySelectorAll('[data-sair]').forEach(b => b.addEventListener('click', async () => {
+    if (sb) await sb.auth.signOut({ scope: 'local' });
+    cadastros = []; $('ls').replaceChildren(); $('vr').textContent = '';
+    location.hash = 'inicio';
+  }));
+  $('ver').addEventListener('click', async () => {
+    $('ver').disabled = true; $('vr').textContent = 'Verificando…';
+    try {
+      const a = await acesso();
+      if (destino(a) === 'espera') { preencher('espera', a); $('vr').textContent = 'Nada mudou até agora.'; }
+      else { $('vr').textContent = ''; await rota(); }
+    } catch (e) { $('vr').textContent = erro(e); }
+    finally { $('ver').disabled = false; }
+  });
+
+  // Painel
+  const NOMES = { todos: 'Todos', pendente: 'Aguardando', liberado: 'Liberados', vencido: 'Vencidos', bloqueado: 'Bloqueados' };
+  const el = (t, texto, attrs = {}) => {
+    const e = document.createElement(t);
+    if (texto != null) e.textContent = texto;
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    return e;
+  };
+  const situacao = c => c.admin ? 'Administrador'
+    : c.situacao === 'liberado' ? 'Liberado até ' + data(c.valido_ate)
+    : c.situacao === 'vencido' ? 'Venceu em ' + data(c.valido_ate)
+    : c.situacao === 'bloqueado' ? 'Bloqueado' : 'Aguardando';
+  function desenhar() {
+    $('fs').replaceChildren(...Object.keys(NOMES).map(k => {
+      const b = el('button', NOMES[k], { type: 'button', 'data-f': k, 'aria-pressed': k === filtro });
+      b.append(el('b', k === 'todos' ? cadastros.length : cadastros.filter(c => !c.admin && c.situacao === k).length));
+      return b;
+    }));
+    const vis = cadastros.filter(c => filtro === 'todos' || (!c.admin && c.situacao === filtro));
+    $('ls').replaceChildren(...(vis.length ? vis.map(c => {
+      const li = el('li'), q = el('div'), d = el('div'), bt = el('div', null, { class: 'bt' });
+      q.append(el('strong', c.nome || 'Sem nome'), el('span', c.organizacao));
+      d.append(el('span', c.email), el('span', c.telefone), el('span', 'Cadastro em ' + data(c.criado_em)));
+      if (!c.admin) {
+        const acoes = [[7, 'Liberar 7 dias'], [30, '30 dias']];
+        if (c.situacao !== 'bloqueado') acoes.push([0, 'Bloquear']);
+        acoes.forEach(([dias, t]) => bt.append(el('button', t, { type: 'button', 'data-id': c.id, 'data-d': dias, 'aria-label': (dias ? 'Liberar ' + dias + ' dias: ' : 'Bloquear: ') + (c.nome || c.email) })));
+      }
+      li.append(q, d, el('div', situacao(c), { class: 'st', 'data-s': c.admin ? 'admin' : c.situacao }), bt);
+      return li;
+    }) : [el('li', filtro === 'todos' ? 'Nenhum cadastro ainda.' : 'Nenhum cadastro nesta situação.')]));
+  }
+  async function carregar() {
+    const { data: d, error } = await sb.rpc('listar_cadastros');
+    if (error) { $('ep').textContent = erro(error); return; }
+    $('ep').textContent = ''; cadastros = d; desenhar();
+  }
+  $('fs').addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (b) { filtro = b.dataset.f; desenhar(); }
+  });
+  $('ls').addEventListener('click', async e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const dias = +b.dataset.d, c = cadastros.find(x => x.id === b.dataset.id);
+    $('ls').querySelectorAll('button').forEach(x => { x.disabled = true; });
+    $('sp').textContent = '';
+    const { error } = dias
+      ? await sb.rpc('liberar_acesso', { usuario: c.id, dias })
+      : await sb.rpc('bloquear_acesso', { usuario: c.id });
+    await carregar(); desenhar();
+    if (error) $('ep').textContent = erro(error);
+    else $('sp').textContent = (c.nome || c.email) + (dias ? ': liberado por ' + dias + ' dias.' : ': bloqueado.');
+  });
+
+  // Bloqueio e prazo vencido tiram a pessoa da área sem precisar recarregar.
+  const conferir = () => { if (sb && !document.hidden && !$('area').hidden) rota(); };
+  setInterval(conferir, 60000);
+  document.addEventListener('visibilitychange', conferir);
+  addEventListener('hashchange', rota);
+  rota();
+}
